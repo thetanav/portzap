@@ -1,0 +1,19 @@
+[package]
+name = "portzap"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ratatui = "0.30.0"
+crossterm = "0.29.0"
+sysinfo = "0.37.2"
+anyhow = "1.0.100"
+procfs = "0.18.0"
+fuzzy-matcher = "0.3.7"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
