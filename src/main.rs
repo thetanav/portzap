@@ -3,17 +3,18 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind},
     terminal::{disable_raw_mode, enable_raw_mode},
 };
-use fuzzy_matcher::FuzzyMatcher;
 use fuzzy_matcher::skim::SkimMatcherV2;
+use fuzzy_matcher::FuzzyMatcher;
+use procfs::net::TcpNetEntry;
+use procfs::process::Process;
 use ratatui::{
     prelude::*,
-    widgets::{Block, Borders, Cell, Clear, HighlightSpacing, Paragraph, Row, Table, TableState, Wrap},
+    widgets::{
+        Block, Borders, Cell, Clear, HighlightSpacing, Paragraph, Row, Table, TableState, Wrap,
+    },
     TerminalOptions, Viewport,
 };
-use std::{collections::HashMap, io, time::Duration};
-use sysinfo::System;
-use procfs::process::Process;
-use procfs::net::TcpNetEntry;
+use std::{collections::HashMap, io, time::Duration, process::Command};
 
 #[derive(Clone)]
 struct PortRow {
@@ -44,8 +45,7 @@ impl SortColumn {
 struct App {
     state: TableState,
     all_items: Vec<PortRow>,
-    filtered_items: Vec<PortRow>,
-    sys: System,
+    filtered_indices: Vec<usize>,
     should_quit: bool,
     show_system_ports: bool,
     confirm_kill: Option<i32>,
@@ -60,8 +60,7 @@ impl App {
         let mut app = Self {
             state: TableState::default(),
             all_items: Vec::new(),
-            filtered_items: Vec::new(),
-            sys: System::new_all(),
+            filtered_indices: Vec::new(),
             should_quit: false,
             show_system_ports: false,
             confirm_kill: None,
@@ -75,42 +74,54 @@ impl App {
     }
 
     fn refresh(&mut self) {
-        self.sys.refresh_all();
-        self.all_items = fetch_ports(&self.sys, self.show_system_ports);
+        self.all_items = fetch_ports(self.show_system_ports);
         self.update_search();
     }
 
     fn update_search(&mut self) {
         if self.search_query.is_empty() {
-            self.filtered_items = self.all_items.clone();
+            self.filtered_indices = (0..self.all_items.len()).collect();
             // Apply sort
-            match self.sort_col {
-                SortColumn::Port => self.filtered_items.sort_by_key(|k| k.port),
-                SortColumn::Pid => self.filtered_items.sort_by_key(|k| k.pid.unwrap_or(0)),
-                SortColumn::Name => self.filtered_items.sort_by_key(|k| k.name.clone()),
-            }
+            self.filtered_indices.sort_by(|a, b| {
+                let item_a = &self.all_items[*a];
+                let item_b = &self.all_items[*b];
+                match self.sort_col {
+                    SortColumn::Port => item_a.port.cmp(&item_b.port),
+                    SortColumn::Pid => item_a.pid.unwrap_or(0).cmp(&item_b.pid.unwrap_or(0)),
+                    SortColumn::Name => item_a.name.cmp(&item_b.name),
+                }
+            });
         } else {
-            let mut scored_items: Vec<(i64, PortRow)> = self
+            let mut scored_indices: Vec<(i64, usize)> = self
                 .all_items
                 .iter()
-                .filter_map(|item| {
-                    let haystack = format!("{} {} {} {}", item.name, item.port, item.pid.unwrap_or(0), item.proto);
-                    self.matcher.fuzzy_match(&haystack, &self.search_query).map(|score| (score, item.clone()))
+                .enumerate()
+                .filter_map(|(idx, item)| {
+                    let haystack = format!(
+                        "{} {} {} {}",
+                        item.name,
+                        item.port,
+                        item.pid.unwrap_or(0),
+                        item.proto
+                    );
+                    self.matcher
+                        .fuzzy_match(&haystack, &self.search_query)
+                        .map(|score| (score, idx))
                 })
                 .collect();
 
-            scored_items.sort_by(|a, b| b.0.cmp(&a.0));
-            self.filtered_items = scored_items.into_iter().map(|(_, item)| item).collect();
+            scored_indices.sort_by(|a, b| b.0.cmp(&a.0));
+            self.filtered_indices = scored_indices.into_iter().map(|(_, idx)| idx).collect();
         }
 
-        if self.filtered_items.is_empty() {
+        if self.filtered_indices.is_empty() {
             self.state.select(None);
         } else if let Some(sel) = self.state.selected() {
-            if sel >= self.filtered_items.len() {
-                self.state.select(Some(self.filtered_items.len() - 1));
+            if sel >= self.filtered_indices.len() {
+                self.state.select(Some(self.filtered_indices.len() - 1));
             }
         } else {
-             self.state.select(Some(0));
+            self.state.select(Some(0));
         }
     }
 
@@ -125,10 +136,12 @@ impl App {
     }
 
     pub fn next(&mut self) {
-        if self.filtered_items.is_empty() { return; }
+        if self.filtered_indices.is_empty() {
+            return;
+        }
         let i = match self.state.selected() {
             Some(i) => {
-                if i >= self.filtered_items.len().saturating_sub(1) {
+                if i >= self.filtered_indices.len().saturating_sub(1) {
                     0
                 } else {
                     i + 1
@@ -140,11 +153,13 @@ impl App {
     }
 
     pub fn previous(&mut self) {
-        if self.filtered_items.is_empty() { return; }
+        if self.filtered_indices.is_empty() {
+            return;
+        }
         let i = match self.state.selected() {
             Some(i) => {
                 if i == 0 {
-                    self.filtered_items.len().saturating_sub(1)
+                    self.filtered_indices.len().saturating_sub(1)
                 } else {
                     i - 1
                 }
@@ -155,13 +170,15 @@ impl App {
     }
 
     pub fn request_kill(&mut self) {
-        if let Some(i) = self.state.selected() {
-            if let Some(item) = self.filtered_items.get(i) {
-                if let Some(pid_val) = item.pid {
-                    if item.port < 1024 {
-                         self.confirm_kill = Some(pid_val);
-                    } else {
-                        self.kill_process(pid_val);
+        if let Some(idx) = self.state.selected() {
+            if let Some(real_idx) = self.filtered_indices.get(idx) {
+                if let Some(item) = self.all_items.get(*real_idx) {
+                     if let Some(pid_val) = item.pid {
+                        if item.port < 1024 {
+                            self.confirm_kill = Some(pid_val);
+                        } else {
+                            self.kill_process(pid_val);
+                        }
                     }
                 }
             }
@@ -178,17 +195,18 @@ impl App {
     }
 
     fn kill_process(&mut self, pid_val: i32) {
-        let pid = sysinfo::Pid::from_u32(pid_val as u32);
-        if let Some(process) = self.sys.process(pid) {
-            process.kill();
-        }
+        // Use system kill command
+        let _ = Command::new("kill")
+            .arg(pid_val.to_string())
+            .output();
+            
         std::thread::sleep(Duration::from_millis(100));
         self.refresh();
     }
-    
+
     fn on_key(&mut self, key: KeyCode) {
         if self.confirm_kill.is_some() {
-             match key {
+            match key {
                 KeyCode::Char('y') | KeyCode::Enter => self.confirm_kill_action(true),
                 KeyCode::Char('n') | KeyCode::Esc => self.confirm_kill_action(false),
                 _ => {}
@@ -225,9 +243,9 @@ impl App {
                 KeyCode::Tab => self.toggle_sort(),
                 KeyCode::Char('/') => {
                     self.is_searching = true;
-                    self.search_query.clear(); // Optional: clear on new search? Or keep previous? Let's clear.
+                    self.search_query.clear();
                     self.update_search();
-                },
+                }
                 KeyCode::Down => self.next(),
                 KeyCode::Up => self.previous(),
                 _ => {}
@@ -236,7 +254,7 @@ impl App {
     }
 }
 
-fn fetch_ports(sys: &System, show_system_ports: bool) -> Vec<PortRow> {
+fn fetch_ports(show_system_ports: bool) -> Vec<PortRow> {
     let mut inode_map: HashMap<u64, i32> = HashMap::new();
 
     if let Ok(procs) = procfs::process::all_processes() {
@@ -262,7 +280,7 @@ fn fetch_ports(sys: &System, show_system_ports: bool) -> Vec<PortRow> {
             if entry.state == procfs::net::TcpState::Listen {
                 let local = entry.local_address;
                 if show_system_ports || local.port() >= 1024 {
-                    add_row(&entry, &inode_map, sys, &mut rows, "TCP");
+                    add_row(&entry, &inode_map, &mut rows, "TCP");
                 }
             }
         }
@@ -270,24 +288,23 @@ fn fetch_ports(sys: &System, show_system_ports: bool) -> Vec<PortRow> {
 
     if let Ok(tcp6) = procfs::net::tcp6() {
         for entry in tcp6 {
-             if entry.state == procfs::net::TcpState::Listen {
+            if entry.state == procfs::net::TcpState::Listen {
                 let local = entry.local_address;
                 if show_system_ports || local.port() >= 1024 {
-                    add_row(&entry, &inode_map, sys, &mut rows, "TCP6");
+                    add_row(&entry, &inode_map, &mut rows, "TCP6");
                 }
-             }
+            }
         }
     }
 
-    // Default sort by port
-    rows.sort_by_key(|k| k.port);
+    // Default sort by port is handled by app sorting now, but fetching order helps.
+    // rows.sort_by_key(|k| k.port);
     rows
 }
 
 fn add_row(
     entry: &TcpNetEntry,
     inode_map: &HashMap<u64, i32>,
-    sys: &System,
     rows: &mut Vec<PortRow>,
     proto: &str,
 ) {
@@ -295,16 +312,12 @@ fn add_row(
     let port = local.port();
     let inode = entry.inode;
     let pid = inode_map.get(&inode).copied();
-    
+
     let name = if let Some(p) = pid {
-        if let Some(proc) = sys.process(sysinfo::Pid::from_u32(p as u32)) {
-            proc.name().to_string_lossy().to_string()
+        if let Ok(proc) = Process::new(p) {
+             proc.stat().map(|s| s.comm).unwrap_or_else(|_| "???".to_string())
         } else {
-            if let Ok(p_struct) = Process::new(p) {
-                p_struct.stat().map(|s| s.comm).unwrap_or_else(|_| "???".to_string())
-            } else {
-                "???".to_string()
-            }
+            "???".to_string()
         }
     } else {
         "-".to_string()
@@ -321,9 +334,9 @@ fn add_row(
 
 fn main() -> Result<()> {
     enable_raw_mode()?;
-    let stdout = io::stdout(); // Fixed: Removed mut
+    let stdout = io::stdout();
     let backend = CrosstermBackend::new(stdout);
-    
+
     let terminal_options = TerminalOptions {
         viewport: Viewport::Inline(15),
     };
@@ -349,7 +362,7 @@ fn main() -> Result<()> {
 
     disable_raw_mode()?;
     terminal.show_cursor()?;
-    println!(); 
+    println!();
 
     Ok(())
 }
@@ -359,20 +372,26 @@ fn ui(f: &mut Frame, app: &mut App) {
         .constraints([Constraint::Min(0)].as_ref())
         .split(f.area());
 
-    let header_style = Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD);
+    let header_style = Style::default()
+        .fg(Color::Yellow)
+        .add_modifier(Modifier::BOLD);
     let selected_style = Style::default().add_modifier(Modifier::REVERSED);
 
     let rows: Vec<Row> = app
-        .filtered_items // Use filtered_items instead of items
+        .filtered_indices
         .iter()
-        .map(|item| {
-            let pid_str = item.pid.map(|p| p.to_string()).unwrap_or_else(|| "-".to_string());
+        .map(|&idx| {
+            let item = &app.all_items[idx];
+            let pid_str = item
+                .pid
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "-".to_string());
             Row::new(vec![
-                Cell::from(item.name.clone()),
+                Cell::from(&item.name[..]),
                 Cell::from(item.port.to_string()),
                 Cell::from(pid_str),
-                Cell::from(item.proto.clone()),
-                Cell::from(item.local_address.clone()),
+                Cell::from(&item.proto[..]),
+                Cell::from(&item.local_address[..]),
             ])
         })
         .collect();
@@ -386,11 +405,15 @@ fn ui(f: &mut Frame, app: &mut App) {
     ];
 
     let base_title = format!(
-        " PortZap (d: Kill, r: Refresh, s: Sys[{}], Tab: Sort[{:?}], /: Search, q: Quit) ",
-        if app.show_system_ports { "Show" } else { "Hide" },
+        " PortZap (/: Search, d: Kill, r: Refresh, s: Sys[{}], Tab: Sort[{:?}], q/Esc: Quit) ",
+        if app.show_system_ports {
+            "Show"
+        } else {
+            "Hide"
+        },
         app.sort_col
     );
-    
+
     let title = if app.is_searching {
         format!(" Search: {}_ ", app.search_query)
     } else if !app.search_query.is_empty() {
@@ -413,19 +436,19 @@ fn ui(f: &mut Frame, app: &mut App) {
 
     if let Some(pid) = app.confirm_kill {
         let area = centered_rect(60, 20, f.area());
-        f.render_widget(Clear, area); 
-        
+        f.render_widget(Clear, area);
+
         let block = Block::default()
             .title(" Confirm Kill ")
             .borders(Borders::ALL)
             .style(Style::default().bg(Color::Red).fg(Color::White));
-            
+
         let text = format!("Are you sure you want to kill process PID {}? (y/n)", pid);
         let p = Paragraph::new(text)
             .block(block)
             .alignment(Alignment::Center)
             .wrap(Wrap { trim: true });
-            
+
         f.render_widget(p, area);
     }
 }

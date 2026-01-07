@@ -6,9 +6,8 @@ edition = "2021"
 [dependencies]
 ratatui = "0.30.0"
 crossterm = "0.29.0"
-sysinfo = "0.37.2"
 anyhow = "1.0.100"
-procfs = "0.18.0"
+procfs = { version = "0.18.0", default-features = false }
 fuzzy-matcher = "0.3.7"
 
 [profile.release]

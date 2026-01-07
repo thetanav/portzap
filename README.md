@@ -9,7 +9,7 @@
 - **📊 Sorting**: Press `Tab` to cycle sorting by Port, PID, or Name.
 - **🛡️ Safety First**: System ports (< 1024) are hidden by default. Killing them requires explicit confirmation.
 - **🎨 Inline UI**: Minimalist interface that sits inline with your terminal history (using `ratatui`).
-- **🪶 Tiny Binary**: Optimized release binary is less than **1MB**.
+- **🪶 Tiny Binary**: Optimized release binary is less than **700KB**.
 
 ## 📥 Installation
 
@@ -28,6 +28,7 @@ If you do not have Rust installed, you can simply download the pre-compiled bina
     ```
 
 **Alternatively**, use the provided install script if you have the project folder:
+
 ```bash
 sudo ./install.sh
 ```
@@ -51,25 +52,27 @@ sudo cp target/release/portzap /usr/local/bin/
 ## 🎮 Usage
 
 Run the tool by typing:
+
 ```bash
 portzap
 ```
 
 ### Keybindings
 
-| Key | Action |
-| :--- | :--- |
-| **`↑` / `↓`** | Navigate the list |
-| **`/`** | **Search** (Fuzzy match Name, PID, Port) |
-| **`Tab`** | **Sort** (Cycle: Port → PID → Name) |
-| **`d`** | **Kill** selected process |
-| **`s`** | Toggle **System Ports** (< 1024) visibility |
-| **`r`** | **Refresh** the list |
-| **`q`** or `Esc` | Quit |
+| Key              | Action                                      |
+| :--------------- | :------------------------------------------ |
+| **`↑` / `↓`**    | Navigate the list                           |
+| **`/`**          | **Search** (Fuzzy match Name, PID, Port)    |
+| **`Tab`**        | **Sort** (Cycle: Port → PID → Name)         |
+| **`d`**          | **Kill** selected process                   |
+| **`s`**          | Toggle **System Ports** (< 1024) visibility |
+| **`r`**          | **Refresh** the list                        |
+| **`q`** or `Esc` | Quit                                        |
 
 ## 🛠️ Architecture
 
 PortZap is built on a robust Rust stack:
+
 - **[Ratatui](https://github.com/ratatui-org/ratatui)**: For the rich terminal user interface.
 - **[Procfs](https://github.com/eminence/procfs-core)** & **[Sysinfo](https://github.com/GuillaumeGomez/sysinfo)**: For direct, low-overhead system querying.
 - **[Fuzzy-Matcher](https://github.com/lotabout/fuzzy-matcher)**: For the "Sublime Text"-like search experience.
@@ -77,6 +80,7 @@ PortZap is built on a robust Rust stack:
 ## ❓ Why Rust?
 
 Unlike tools built with Bun, Node.js, or Python, PortZap:
+
 1.  **Has 0 Runtime Dependencies**: No need to install `node`, `bun`, or `python` on the target machine.
 2.  **Is Tiny**: ~750KB vs ~90MB (Bun executable).
 3.  **Is Safe**: Rust's ownership model prevents common memory bugs.
