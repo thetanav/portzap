@@ -1,38 +1,55 @@
 #!/bin/bash
 
-# PortZap Installer
-# Installs the binary to /usr/local/bin
+# PortZap Web Installer
+# Installs PortZap directly from GitHub
 
 BINARY_NAME="portzap"
-BUILD_PATH="./target/release/$BINARY_NAME"
 INSTALL_DIR="/usr/local/bin"
+REPO_URL="https://raw.githubusercontent.com/thetanav/portzap/refs/heads/main"
+BINARY_URL="$REPO_URL/dist/portzap"
 
-echo "⚡ Installing PortZap..."
+echo "⚡ PortZap Installer"
+echo "-------------------"
 
-# Check if we have a built binary, otherwise look for current dir binary
-if [ -f "$BUILD_PATH" ]; then
-    SOURCE_PATH="$BUILD_PATH"
-elif [ -f "./$BINARY_NAME" ]; then
-    SOURCE_PATH="./$BINARY_NAME"
+# Check for curl or wget
+if command -v curl >/dev/null 2>&1; then
+    DOWNLOAD_CMD="curl -sSL -o"
+elif command -v wget >/dev/null 2>&1; then
+    DOWNLOAD_CMD="wget -q -O"
 else
-    echo "❌ Error: Could not find compiled binary."
-    echo "   Please run 'cargo build --release' first, or place the 'portzap' binary in this directory."
+    echo "❌ Error: Neither 'curl' nor 'wget' found. Please install one to continue."
     exit 1
 fi
 
-echo "   Found binary at: $SOURCE_PATH"
+echo "📥 Downloading binary..."
+$DOWNLOAD_CMD "$BINARY_NAME" "$BINARY_URL"
 
-# Check for sudo/root permissions
+if [ $? -ne 0 ] || [ ! -s "$BINARY_NAME" ]; then
+    echo "❌ Error: Failed to download binary from $BINARY_URL"
+    exit 1
+fi
+
+chmod +x "$BINARY_NAME"
+
+echo "🚀 Installing to $INSTALL_DIR..."
+
+# Move to install dir
 if [ "$EUID" -ne 0 ]; then
-    echo "   Requesting sudo permissions to move binary to $INSTALL_DIR"
-    sudo cp "$SOURCE_PATH" "$INSTALL_DIR/$BINARY_NAME"
+    if command -v sudo >/dev/null 2>&1; then
+        echo "   (Requesting sudo permissions)"
+        sudo mv "$BINARY_NAME" "$INSTALL_DIR/$BINARY_NAME"
+    else
+        echo "❌ Error: Root permissions required but 'sudo' not found."
+        exit 1
+    fi
 else
-    cp "$SOURCE_PATH" "$INSTALL_DIR/$BINARY_NAME"
+    mv "$BINARY_NAME" "$INSTALL_DIR/$BINARY_NAME"
 fi
 
 if [ $? -eq 0 ]; then
-    echo "✅ Success! PortZap installed to $INSTALL_DIR/$BINARY_NAME"
-    echo "   Run it by typing: $BINARY_NAME"
+    echo "✅ Success! PortZap is now installed."
+    echo "   Type 'portzap' to start."
 else
-    echo "❌ Failed to install."
+    echo "❌ Error: Failed to move binary to $INSTALL_DIR."
+    exit 1
 fi

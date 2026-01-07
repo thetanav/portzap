@@ -13,25 +13,37 @@
 
 ## 📥 Installation
 
-### Option 1: Quick Install (No Rust Required)
 
-If you do not have Rust installed, you can simply download the pre-compiled binary and move it to your system path.
 
-1.  **Download** the `portzap` binary for your architecture (Linux x86_64).
-2.  **Make it executable**:
-    ```bash
-    chmod +x portzap
-    ```
-3.  **Install it** (move to `/usr/local/bin`):
-    ```bash
-    sudo mv portzap /usr/local/bin/
-    ```
+### 🚀 One-Line Install (Recommended)
 
-**Alternatively**, use the provided install script if you have the project folder:
+
+
+Run this command in your terminal to instantly download and install PortZap:
+
+
 
 ```bash
-sudo ./install.sh
+
+curl -sSL https://raw.githubusercontent.com/thetanav/portzap/refs/heads/main/install.sh | sudo bash
+
 ```
+
+
+
+*This works on any Linux x86_64 system. No Rust, Node, or Bun required.*
+
+
+
+### Manual Download
+
+1. Download the `portzap` binary from the `dist/` folder.
+
+2. `chmod +x portzap`
+
+3. `sudo mv portzap /usr/local/bin/`
+
+
 
 ### Option 2: Build from Source (Requires Rust)
 
